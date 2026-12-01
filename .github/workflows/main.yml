@@ -1,0 +1,94 @@
+name: Build Pediatric Clinic APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    name: Build Android APK (Android 10+)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Locate or extract ZIP project
+        run: |
+          set -e
+          if [ -f settings.gradle.kts ]; then
+            echo "PROJECT_DIR=." >> "$GITHUB_ENV"
+          else
+            ZIP_FILE=$(find . -maxdepth 2 -name "*.zip" | head -n 1)
+            if [ -z "$ZIP_FILE" ]; then
+              echo "No settings.gradle.kts or .zip archive found in repository."
+              exit 1
+            fi
+            unzip -oq "$ZIP_FILE" -d extracted_project
+            GRADLE_SETTINGS=$(find extracted_project -name "settings.gradle.kts" | head -n 1)
+            if [ -z "$GRADLE_SETTINGS" ]; then
+              echo "settings.gradle.kts not found inside $ZIP_FILE"
+              exit 1
+            fi
+            echo "PROJECT_DIR=$(dirname "$GRADLE_SETTINGS")" >> "$GITHUB_ENV"
+          fi
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Accept Android SDK licenses
+        run: |
+          SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDKMANAGER=$(find "$SDK_DIR/cmdline-tools" -name sdkmanager | head -n 1)
+          if [ -n "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses >/dev/null || true
+          fi
+
+      - name: Prepare signing keystore
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          if [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+          elif [ -f "${{ github.workspace }}/debug.keystore.base64" ]; then
+            base64 -d "${{ github.workspace }}/debug.keystore.base64" > debug.keystore
+          elif [ ! -f debug.keystore ]; then
+            echo "Restoring project debug.keystore matching google-services.json..."
+            printf '%s' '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' | base64 -d > debug.keystore
+          fi
+
+      - name: Verify signing SHA-1 fingerprint
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -E "Alias|SHA1:|SHA256:"
+
+      - name: Setup Gradle 9.3.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+
+      - name: Build Debug APK
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: gradle assembleDebug --no-daemon
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PediatricClinic-APK
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Publish direct APK to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="apk-v1.${{ github.run_number }}"
+          gh release create "$TAG" "${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk" \
+            --title "عيادة د. محفوض APK (#${{ github.run_number }})" \
+            --notes "Direct app-debug.apk download without ZIP extraction."
